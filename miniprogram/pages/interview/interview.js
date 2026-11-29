@@ -416,6 +416,16 @@ Page({
 
   /** 录完 → 上传 + 登记（后端当场转写）→ 字上屏 → 自动接下一问 */
   _handleRecStop(res) {
+    // ★ 11-29 修（真机高风险，复查 11-28 那笔时发现）：onStop 一回来就先摘掉本轮的 onStop/onError 监听。
+    //   否则一直挂到下一轮 onHoldStart 才 off → 这中间若 onError 后到（如无麦克风/隐私被拒），
+    //   它会把刚复位的 recording 又置 false、再弹一次"没能录音"，与 onStop 抢同一个上传；
+    //   且老人松手后这一整段时间监听仍挂在全局单例上，属泄漏。
+    const rm0 = wx.getRecorderManager && wx.getRecorderManager();
+    if (rm0 && rm0.offStop && this._boundStop) { try { rm0.offStop(this._boundStop); } catch (e) {} }
+    if (rm0 && rm0.offError && this._boundError) { try { rm0.offError(this._boundError); } catch (e) {} }
+    this._boundStop = null;
+    this._boundError = null;
+
     if (this._recDiscard) { this._recDiscard = false; return; }
     if (this._recStopped) return;       // 一次按住只处理一次
     this._recStopped = true;
