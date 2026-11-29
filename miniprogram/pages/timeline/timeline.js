@@ -160,7 +160,8 @@ Page({
     // §2.2-1 语音第一：打开弹层自动播放问句（TTS 未接入前不阻塞，只在有音频时播）
     if (this._askAudioUrl) {
       const audio = wx.createInnerAudioContext();
-      audio.src = this._askAudioUrl;
+      // ★ 11-29：同 capture，播放源必须绝对地址
+      audio.src = api.absUrl(this._askAudioUrl);
       audio.play();
     }
   },

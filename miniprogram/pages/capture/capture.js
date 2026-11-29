@@ -435,9 +435,20 @@ Page({
   _ensureAudio(id, url) {
     if (!wx.createInnerAudioContext) return null;
     this._players = this._players || {};
-    if (this._players[id]) return this._players[id];
+    // ★ 11-29 真机断点修复：后端回的是 /media/... 相对路径，InnerAudioContext 只认
+    //   绝对地址（https/wxfile），直接塞相对路径真机上必 404 放不出声。
+    //   这里统一过一遍 absUrl；并且若已有 player 但 src 是相对旧的，重建成绝对地址。
+    const abs = api.absUrl(url);
+    if (!abs) return null;
+    const old = this._players[id];
+    if (old) {
+      if (old._absSrc === abs) return old;
+      try { old.stop(); old.destroy(); } catch (err) {}
+      delete this._players[id];
+    }
     const p = wx.createInnerAudioContext();
-    p.src = url;
+    p._absSrc = abs;
+    p.src = abs;
     p.onEnded(() => this._setPlaying(id, false));
     p.onStop(() => this._setPlaying(id, false));
     p.onError(() => {
