@@ -92,14 +92,32 @@ def _iter_entries(content: dict):
             yield ch, e
 
 
+def _kind_value(e: dict) -> str:
+    """取条目 kind 的裸值。兼容历史脏数据 'ClipType.PHOTO' 这种枚举 repr。"""
+    k = str(e.get("kind", "") or "").strip()
+    if "." in k:
+        k = k.rsplit(".", 1)[-1]
+    return k.lower()
+
+
+def _clip_kind(c) -> str:
+    """素材对象的类型裸值（ClipType 是 str 子类，必须查 .value 才算数）。"""
+    k = getattr(c, "clip_type", "") or ""
+    if hasattr(k, "value"):
+        k = k.value
+    elif isinstance(k, str) and "." in k:
+        k = k.rsplit(".", 1)[-1]
+    return str(k or "").strip().lower()
+
+
 def _is_media_entry(e: dict) -> bool:
     """照片/视频类素材（有 media_url 且 kind 属于图像/视频）。"""
-    kind = str(e.get("kind", "") or "").lower()
+    kind = _kind_value(e)
     return bool(e.get("media_url")) and ("photo" in kind or "video" in kind or "image" in kind)
 
 
 def _entry_has_image(e: dict) -> bool:
-    kind = str(e.get("kind", "") or "").lower()
+    kind = _kind_value(e)
     return bool(e.get("media_url")) and ("photo" in kind or "image" in kind)
 
 
@@ -411,7 +429,7 @@ def api_append_to_ebook(db, *, owner_id: str, actor_id: str = "",
                 continue
             entries.append({
                 "clip_id": c.id,
-                "kind": str(getattr(c, "clip_type", "") or ""),
+                "kind": _clip_kind(c),
                 "text": _clip_text(c),
                 "media_url": getattr(c, "media_url", "") or "",
                 "is_quote": False,

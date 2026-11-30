@@ -61,6 +61,21 @@ def fail(msg: str, code: str = "bad_request", **extra):
 # 二、内部小工具
 # ============================================================
 
+def _clip_kind(clip) -> str:
+    """素材类型出接口时只给裸值（'audio'/'photo'...），不给枚举 repr。
+
+    坑（11-30 真机链路复核发现）：ClipType 是 (str, enum.Enum)，但 str(clip_type)
+    返回的是 'ClipType.AUDIO' 而非 'audio'。前端 wxml 判 kind==='photo'、
+    book_view_api 判 'photo' in kind 全部匹配不上 → 照片被当文字画、播放条判错。
+    """
+    k = getattr(clip, "clip_type", "") or ""
+    if hasattr(k, "value"):                  # 枚举本体（ClipType 是 str 子类，必须先判）
+        k = k.value
+    elif isinstance(k, str) and "." in k:    # 历史脏数据 'ClipType.VIDEO'
+        k = k.rsplit(".", 1)[-1]
+    return str(k or "").strip().lower()
+
+
 def _clip_provider(clip) -> str:
     return (getattr(clip, "provider_id", "") or getattr(clip, "created_by", "") or "")
 
@@ -160,7 +175,7 @@ def api_book_source_baskets(db, *, owner_id: str, actor_id: str = "") -> dict:
                 "story_id": st.id,
                 "story_title": (getattr(st, "title", "") or "").strip() or "（无题）",
                 "time_label": tlab,
-                "kind": str(getattr(c, "clip_type", "") or ""),
+                "kind": _clip_kind(c),
                 "text": _clip_plain_text(c),
                 "media_url": getattr(c, "media_url", "") or "",
                 "provider": _clip_provider(c),
@@ -251,7 +266,7 @@ def api_generate_ebook(
             ref_name = (getattr(c, "ref_author_name", "") or "").strip()
             entries.append({
                 "clip_id": c.id,
-                "kind": str(getattr(c, "clip_type", "") or ""),
+                "kind": _clip_kind(c),
                 "text": _clip_plain_text(c),
                 "media_url": getattr(c, "media_url", "") or "",
                 "is_quote": quote,
