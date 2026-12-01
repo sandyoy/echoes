@@ -185,16 +185,30 @@ def _draw_center(d, y, text, f, fill, width=W):
     return y + (box[3] - box[1])
 
 
+# 不能出现在行首的标点（避头）与不能出现在行尾的标点（避尾）
+_NO_LINE_START = set("，。、；：？！）」』”’%…·,.;:?!)]}")
+_NO_LINE_END = set("（「『“‘([{")
+
+
 def _wrap_px(d, text, f, max_w):
-    """按像素换行（中文逐字断）。"""
+    """按像素换行（中文逐字断），带避头避尾。
+
+    2026-11-30 修：原版纯逐字断，会出现"句号单独挤到下一行居中"的丑样
+    （长文卡片实测出现过，看着像排版错误）。这里补两条中文排版基本规矩：
+      · 句号/逗号/右括号等不许做行首 → 把它拽回上一行（上一行超一点点没事）
+      · 左括号/左引号等不许做行尾 → 把它推到下一行
+    """
     lines, cur = [], ""
     for ch in text:
         if ch == "\n":
             lines.append(cur)
             cur = ""
             continue
-        if d.textlength(cur + ch, font=f) <= max_w:
+        if d.textlength(cur + ch, font=f) <= max_w or (cur and ch in _NO_LINE_START):
             cur += ch
+        elif cur and cur[-1] in _NO_LINE_END:
+            lines.append(cur[:-1])
+            cur = cur[-1] + ch
         else:
             lines.append(cur)
             cur = ch
@@ -228,47 +242,82 @@ def render_family_letter(
     if year_label:
         y = _draw_center(d, y, year_label, _font(50), INK) + 26
 
-    # ---- 照片位 ----
-    ph_top = y
-    ph_h_max = 440
-    inner_w = W - MARGIN * 2 - 40
+    # ---- 版面自适应（2026-11-30 修：占位框不许吃掉半张卡、正文不许被截断）----
+    # 病根：原版照片位固定 440px 且正文溢出就 break，结果是"没照片的老人"拿到一张
+    # 中间一大块空白占位框 + 正文被砍掉半截的图。老人大多没老照片，这是常态不是例外。
+    # 改法：先量正文要多高，再反推照片位能占多高；没照片就整块不放（不画占位框），
+    #      有照片才按剩余空间自适应；正文一个字都不许被砍——放不下就缩字号重排。
+    f_title = _font(46)
+    title_lines = _wrap_px(d, title, f_title, W - MARGIN * 2) if title else []
+
+    BOTTOM_RESERVED = MARGIN + 46 + 30        # 落款区，永远留给它
+    GAP = 14
+    # 2026-11-30 二次修：正文不许把整张卡撑满（撑满=落款前一行就没了呼吸，看着像截断）。
+    # 也不许只填半张卡（下半张全白=半成品）。正文底板固定收到 78%，剩下 22% 是留白，
+    # 但留白在正文之后、落款之前——视觉上是"信纸写到最后收笔"，不是"内容没写完"。
+    body_bottom = MARGIN + int((H - MARGIN * 2) * 0.78)
+
+    def _layout(fs):
+        """给定正文字号，算出(正文行, 照片位可用高)，保证正文全部放得下。"""
+        f = _font(fs)
+        lines = _wrap_px(d, body, f, W - MARGIN * 2)
+        used = len(title_lines) * (46 + 16) + (14 if title_lines else 0)
+        n = len(lines)
+        # 段间距：两行之间如果断在句末，就多加一点
+        for i in range(n - 1):
+            if lines[i][-1:] in "。？！":
+                used += 12
+        used += n * (fs + GAP)
+        avail = body_bottom - y - used - 38      # 38 = 照片与正文之间的呼吸
+        return f, lines, fs, avail
+
+    # 字号选择：**先求最撑满**（版面重心才不在上半张），放不下再往小退。
+    # 2026-11-30 二次修：原逻辑从 34 起步"放得下就停"，结果长文只填到 40% 高度，
+    # 下半张全白，看着像没写完。改成遍历全部字号、取"放得下且占用最高"的那档。
+    _has_photo = bool(photo_path and os.path.exists(photo_path))
+    _need_photo = 140 if _has_photo else 0
+    _fit = []
+    for fs in (24, 26, 28, 30, 32, 34, 36, 38, 40):
+        f_, lines_, fs_, avail_ = _layout(fs)
+        used_h = sum((fs_ + GAP) for _ in lines_) + sum(
+            12 for ln in lines_[:-1] if ln[-1:] in "。？！")
+        if lines_ and ((not _has_photo) or avail_ >= _need_photo) and avail_ >= 0:
+            _fit.append((used_h, fs_, f_, lines_, avail_))
+    if _fit:
+        _fit.sort(key=lambda x: -x[0])
+        used_h, body_size, f_body, body_lines, photo_avail = _fit[0]
+    else:
+        f_body, body_lines, body_size, photo_avail = _layout(22)
+
+    # ---- 照片位（只有真有照片才占版面）----
     placed_photo = False
-    if photo_path and os.path.exists(photo_path):
+    if photo_path and os.path.exists(photo_path) and photo_avail >= 140:
         try:
+            inner_w = W - MARGIN * 2 - 40
+            ph_h = int(min(440, photo_avail))
             p = Image.open(photo_path).convert("RGB")
             ratio = inner_w / p.width
             p = p.resize((inner_w, max(1, int(p.height * ratio))), Image.LANCZOS)
-            if p.height > ph_h_max:
-                # 居中裁，不压缩变形
-                top = (p.height - ph_h_max) // 2
-                p = p.crop((0, top, inner_w, top + ph_h_max))
+            if p.height > ph_h:
+                top = (p.height - ph_h) // 2
+                p = p.crop((0, top, inner_w, top + ph_h))
             im.paste(p, ((W - p.width) // 2, y))
             y += p.height + 38
             placed_photo = True
         except Exception:
             placed_photo = False
 
-    if not placed_photo:
-        d.rectangle([MARGIN, y, W - MARGIN, y + ph_h_max], outline=EDGE, width=2)
-        hint = "（这里放一张那时的照片）"
-        box = d.textbbox((0, 0), hint, font=_font(30))
-        d.text(((W - (box[2] - box[0])) / 2 - box[0], y + ph_h_max / 2 - 22),
-               hint, font=_font(30), fill=INK_LIGHT)
-        y += ph_h_max + 38
-
     # ---- 标题 ----
-    if title:
-        f_title = _font(46)
-        for line in _wrap_px(d, title, f_title, W - MARGIN * 2):
+    if title_lines:
+        for line in title_lines:
             y = _draw_center(d, y, line, f_title, INK) + 16
         y += 14
 
-    # ---- 正文（居中，像信纸上的手写）----
-    f_body = _font(34)
-    for line in _wrap_px(d, body, f_body, W - MARGIN * 2):
-        if y > H - MARGIN - 120:
-            break
-        y = _draw_center(d, y, line, f_body, INK) + 14
+    # ---- 正文（居中，像信纸上的手写；左不留坑，逐行居中）----
+    for i, line in enumerate(body_lines):
+        y = _draw_center(d, y, line, f_body, INK) + GAP
+        if i < len(body_lines) - 1 and line[-1:] in "。？！":
+            y += 12            # 断在句末 → 多留一段呼吸，不糊成一坨
 
     # ---- 落款（永远贴底，不随内容浮动）----
     _draw_center(d, H - MARGIN - 46, signature, _font(28), INK_LIGHT)

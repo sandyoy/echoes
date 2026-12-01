@@ -96,17 +96,20 @@ def _is_screen_snapshot(im) -> bool:
                     extreme += 1
         white_ratio = extreme / max(1, total)
 
+        # ★ 2026-11-30 修（真机级误伤实锤）：原来只要"顶部一条平"就判截图，
+        #   结果**任何纯风景/天空为主的真老照片**全被判成截图 → 家书卡永远出不来照片。
+        #   实测：天空占比高的夕阳照、田野照，顶部 4% 全部 sd<1，旧逻辑 4/4 全误判。
+        #   真截图的真正指纹是**纯白/纯黑像素占比高**（界面底色），不是"顶部平"。
+        #   改判据：白/黑占比是必要条件；顶部平只作加权，不再单独定罪。
         a_hit = top_flat
-        b_hit = white_ratio > 0.28
-        # 底部 8% 里，中间一条特别"平"的细带 → 网页底栏/按钮条的典型长相
-        frac_hit = white_ratio > 0.045 or top_flat
+        b_hit = white_ratio > 0.28          # 界面底色（白/黑）占比
+        very_flat = top_flat and row_flat >= band   # 整条带全平（更像状态栏）
 
-        if a_hit and (b_hit or below_mean < 90 or below_mean > 200):
-            return True
-        # 顶部状态栏非常平 + 底色偏纯（暗色界面 / 白底界面都算）
-        if a_hit and frac_hit:
-            return True
-        if b_hit and white_ratio > 0.5:
+        if white_ratio > 0.55:
+            return True                      # 半张以上是纯白/纯黑 → 必然是界面
+        if b_hit and a_hit:
+            return True                      # 有一条状态栏 + 界面底色
+        if b_hit and very_flat and (below_mean < 90 or below_mean > 200):
             return True
         return False
     except Exception:
