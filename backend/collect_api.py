@@ -139,6 +139,10 @@ def api_add_text_clip(
         "story_id": clip.story_id,
         "clip_type": clip.clip_type.value,
         "sort_order": clip.sort_order,
+        # ★ 2026-12-01：回传落库后的正文（清洗后的）。前端打字这条路要「当场把字落屏」，
+        #   原来这里只给 clip_id，前端只能拿本地原始输入去显示、或等 list 往返——
+        #   弱网下老人看到的是「写完了但屏幕上啥也没有」。给 text 让前端一次拿全。
+        "text": clip.text or "",
         "visibility": clip.visibility.value,
         "source_type": clip.source_type.value,
         "provider_id": clip.provider_id or "",

@@ -309,6 +309,9 @@ Page({
       this.ensureStory().then(() => this.drainPendingUploads());
     }
     this._recStart = Date.now();
+    // ★ 2026-12-01：记下这次是按哪种模式开的录。loadRecorder 回调是全局单例，
+    //   松手时可能已经切了模式（或从采访页带过 type），不能到 onStop 才读 this.data.type。
+    this._recIsOriginal = (this.data.type === 'original');
     this._recStopped = false;   // ★ 2026-10-31 补：松手标志，防 rm.onStop 重复触发把同一段记两遍
     this.setData({ recording: true, recSec: 0, recSecText: '00:00' });
     wx.vibrateShort && wx.vibrateShort();
@@ -514,8 +517,9 @@ Page({
     if (this._recDiscardNext) { this._recDiscardNext = false; return; }
     if (this._recStopped) return;
     this._recStopped = true;
-    const { type, storyId, actorId } = this.data;
-    const isOriginal = type === 'original';
+    const { storyId, actorId } = this.data;
+    // ★ 2026-12-01：用开录那一刻记下的模式，不读松手时的 this.data.type（可能已被切走）
+    const isOriginal = (this._recIsOriginal === true);
     const path = (res && res.tempFilePath) || '';
     const size = (res && res.fileSize) || 0;
     const duration = (res && res.duration ? res.duration / 1000 : 0) || 0;
@@ -665,9 +669,26 @@ Page({
         owner_id: this.data.ownerId || actorId,
         story_id: sid, actor_id: actorId, text: text, caption: ''
       })
-        .then(() => {
+        .then((d) => {
           wx.hideLoading();
           wx.showToast({ title: '已记下', icon: 'success' });
+          // ★ 2026-12-01 最小闭环第 3/4 环：打字这条路原先存完就只 toast 一下，
+          //   打完的字既没上屏、也没有可点的条目，老人看不出「我写的到底进没进去」。
+          //   现在和后端返回的清洁后正文（d.text）一起当场落进素材筐。
+          //   ⚠️ 文字要用后端清洗过的那个（d.text），不是本地原始输入——日期/语气词已在后端规整。
+          if (d && d.clip_id) {
+            const one = {
+              clip_id: d.clip_id,
+              clip_type: d.clip_type || 'text',
+              text: (d.text || text || '').trim(),
+              transcript: '',
+              media_url: '',
+              playable: false,      // 文字没有声音，不能画播放条
+              media_duration: 0,
+              playing: false
+            };
+            this.setData({ clips: this.data.clips.concat([one]) });
+          }
           this.setData({ text: '' });
           this.refreshClips();
         })
