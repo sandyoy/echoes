@@ -74,3 +74,11 @@ backend/data/*.bak_*
 *xunfei*.json
 config/secrets/
 *.key
+
+# 数据库运行期文件（可能含真实账目页索引，绝不入库）2026-12-02
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+finance.db
