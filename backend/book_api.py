@@ -76,6 +76,48 @@ def _clip_kind(clip) -> str:
     return str(k or "").strip().lower()
 
 
+def _kind_bare(k) -> str:
+    """kind 出一律裸值。兼容历史脏数据（库里 ebook.content 存着 'ClipType.TEXT'）。
+
+    坑（12-02 发现）：11-30 只修了「生成时怎么写」(_clip_kind)，
+    但 api_my_ebook 是直接把库里的 chapters 原样吐给前端 —— 11-30 之前生成的
+    老书 content 里躺的还是 'ClipType.PHOTO'，前端 wxml 判 kind==='photo'
+    匹配不上 → 照片被当文字画、播放条判错。读取侧必须再洗一遍。
+    """
+    if k is None:
+        return ""
+    if hasattr(k, "value"):
+        k = k.value
+    s = str(k).strip()
+    if "." in s:
+        s = s.rsplit(".", 1)[-1]
+    return s.lower()
+
+
+def _clean_chapters(chapters) -> list:
+    """把库里的 chapters 洗成前端能直接判的形态（kind 裸值，字段齐全）。"""
+    out = []
+    for ch in chapters or []:
+        if not isinstance(ch, dict):
+            continue
+        entries = []
+        for e in (ch.get("entries") or []):
+            if not isinstance(e, dict):
+                continue
+            ne = dict(e)
+            ne["kind"] = _kind_bare(e.get("kind"))
+            ne["text"] = e.get("text") or ""
+            ne["media_url"] = e.get("media_url") or ""
+            ne["is_quote"] = bool(e.get("is_quote"))
+            entries.append(ne)
+        nc = dict(ch)
+        nc["entries"] = entries
+        nc["story_title"] = (ch.get("story_title") or "").strip() or "（无题）"
+        nc["time_label"] = (ch.get("time_label") or "").strip() or "时间待定"
+        out.append(nc)
+    return out
+
+
 def _clip_provider(clip) -> str:
     return (getattr(clip, "provider_id", "") or getattr(clip, "created_by", "") or "")
 
@@ -343,8 +385,9 @@ def api_my_ebook(db, *, owner_id: str, viewer_id: str = "") -> dict:
             "ebook_id": eb.id,
             "title": eb.title,
             "story_count": eb.story_count,
-            "status": str(getattr(eb, "status", "") or ""),
-            "chapters": content.get("chapters", []),
+            # status 也洗成裸值（库里存的是 'EbookStatus.GENERATED'，前端判 'GENERATED'）
+            "status": _kind_bare(getattr(eb, "status", "")).upper(),
+            "chapters": _clean_chapters(content.get("chapters", [])),
             "contributors": content.get("contributors", []),
         },
     })

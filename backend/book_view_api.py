@@ -239,7 +239,7 @@ def render_photobook(content: dict) -> dict:
         if _is_media_entry(e):
             cur["items"].append({
                 "media_url": e.get("media_url", ""),
-                "kind": e.get("kind", ""),
+                "kind": _kind_value(e),
                 "is_quote": bool(e.get("is_quote")),
                 "quote_label": e.get("quote_label", ""),
             })
