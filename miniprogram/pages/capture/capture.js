@@ -100,6 +100,8 @@ Page({
       });
     }
     if (this.data.storyId) this.refreshClips();
+    // ★ 12-03：上次没按保存就退出/被打断的那段字，重进来原样带回来（打字的防丢网）
+    this._loadDraft();
   },
 
   /**
@@ -497,6 +499,8 @@ Page({
 
   onUnload() {
     this._clearRecTimer();
+    // ★ 12-03：打字没按保存就走 → 先把字兜住（本地草稿+静默提交），再收尾
+    try { this._flushTextDraft(); } catch (e) {}
     // ★ 2026-11-27：正在录时被返回/切页带走 → 录音管理器还在跑，且没人会来接这条结果。
     //   不主动停，下一次按住会被上一次的 onStop 抢先触发，老人看到的是"上一段"的字。
     if (this.data.recording) {
@@ -509,6 +513,13 @@ Page({
       try { this._players[k].destroy(); } catch (e) {}
     });
     this._players = {};
+  },
+
+  /** ★ 12-03：切后台（接电话/微信消息）也可能被系统回收，和退出走同一道兜底；
+   *  但只落本地草稿——此刻人可能马上回来，不替他提前提交 */
+  onHide() {
+    const v = (this.data.text || '').trim();
+    if (v) this._saveDraft(v);
   },
 
   /** 录音结束 → 本地校验 → 取上传址 → 上传 → 登记 */
@@ -652,24 +663,85 @@ Page({
 
   // ==================== 文字 ====================
 
-  onTextInput(e) {
-    this.setData({ text: e.detail.value });
+  /**
+   * ★ 2026-12-02 sandy 真机实测（最重的一条）：
+   *   「打字的那一块儿，打完字如果没有按保存，它就没了」
+   *   这是当场可复现的数据丢失 —— 老人打完一大段，退出去/被打断/手抖按了返回，
+   *   一个字都不剩。判据：**写下的东西不许丢，跟他按没按保存无关。**
+   *
+   *   做法（三道网，任一道兜住都不丢）：
+   *     ① 边打边存草稿（本地 Storage，键带 storyId，节流 800ms）→ 退出/重进自动带回来
+   *     ② 离开页面（onUnload / onHide）时若还有没存进后端的字 → **自动提交一次**
+   *     ③ 重进页面时若有草稿 → 提示「上次写的一段还在」并回填
+   *   注意：草稿只在「还没成功进后端」时保留；存成功了立刻清草稿，避免重复。
+   */
+  _draftKey() {
+    return 'textDraft:' + (this.data.storyId || 'new');
   },
 
-  /** 挂文字素材 → POST /api/echoes/clip/text */
-  saveText() {
+  _saveDraft(value) {
+    const v = (value || '').trim();
+    try {
+      if (v) wx.setStorageSync(this._draftKey(), v);
+      else wx.removeStorageSync(this._draftKey());
+    } catch (e) { /* 存储满不阻断打字 */ }
+  },
+
+  _loadDraft() {
+    try {
+      const v = wx.getStorageSync(this._draftKey()) || '';
+      if (v && !this.data.text) {
+        this.setData({ text: v, notice: '上次写的一段还留着，直接按保存就行' });
+      }
+    } catch (e) {}
+  },
+
+  onTextInput(e) {
+    const v = e.detail.value;
+    this.setData({ text: v });
+    // ① 边打边存（节流 800ms：老人逐字敲，太快写盘会卡）
+    if (this._draftTimer) clearTimeout(this._draftTimer);
+    this._draftTimer = setTimeout(() => this._saveDraft(v), 800);
+  },
+
+  /** ★ ② 没按保存也不能丢：离开页面时自动把没进后端的字提交掉 */
+  _flushTextDraft() {
+    const v = (this.data.text || '').trim();
+    if (!v) return;
+    // 立即落本地（同步、先保命），再尝试提交后端
+    this._saveDraft(v);
+    if (this.data.type !== 'text') return;
+    // 不等回调（页面要走了），直接发起；成功自己会清草稿
+    this.saveText({ silent: true });
+  },
+
+  /** 挂文字素材 → POST /api/echoes/clip/text
+  /** ★ 12-02：silent=true 表示「页面要走时自动提交」，不弹 loading/弹窗打扰老人
+   *  ★ 12-03：silent 这条路原先只挡了 loading 和两处 modal —— 成功仍 toast「已记下」、
+   *   清空输入框、往素材筐里塞一条、还 refreshClips 打一次网络。
+   *   真机场景是「老人点了返回、页面正在销毁」，此刻弹 toast 会挂到新页面上，
+   *   setData 落到已销毁的页面 → 表现成「退出去后莫名弹个已记下」。
+   * 现在 silent 走独立收尾：**只提交、只清本地草稿、不动界面**。
+  saveText(opts) {
+    const silent = !!(opts && opts.silent);
     const { actorId, text } = this.data;
     if (!this.requireLogin()) return;
-    if (!text || !text.trim()) { wx.showToast({ title: '说点什么再存', icon: 'none' }); return; }
+    if (!text || !text.trim()) { if (!silent) wx.showToast({ title: '说点什么再存', icon: 'none' }); return; }
+    const submitting = (text || '').trim();
     // ★ 没筐先建筐（原逻辑弹「还没有故事」，等于把用户挡在门外）
     this.ensureStory().then((sid) => {
-      if (!sid) { wx.showModal({ title: '没存上', content: '还没连接上服务器，稍等一下再存', showCancel: false }); return; }
-      wx.showLoading({ title: '保存中' });
+      if (!sid) { if (!silent) wx.showModal({ title: '没存上', content: '还没连接上服务器，稍等一下再存', showCancel: false }); return; }
+      if (!silent) wx.showLoading({ title: '保存中' });
       callApi('/api/echoes/clip/text', 'POST', {
         owner_id: this.data.ownerId || actorId,
         story_id: sid, actor_id: actorId, text: text, caption: ''
       })
         .then((d) => {
+          // ★ 12-03：silent = 页面正在退，只把草稿消掉（这段已经进后端了），界面一个字都不动
+          if (silent) {
+            try { wx.removeStorageSync(this._draftKey()); } catch (err) {}
+            return;
+          }
           wx.hideLoading();
           wx.showToast({ title: '已记下', icon: 'success' });
           // ★ 2026-12-01 最小闭环第 3/4 环：打字这条路原先存完就只 toast 一下，
@@ -693,6 +765,9 @@ Page({
           this.refreshClips();
         })
         .catch((e) => {
+          // ★ 12-03：silent 失败 → 页面已经走了，别弹任何东西；本地草稿还在（_flushTextDraft 先落的），
+          //   老人下次进来 _loadDraft 会原样带回来，一个字都不丢。
+          if (silent) return;
           wx.hideLoading();
           if (e.code === 'empty_text') { wx.showToast({ title: '说点什么再存', icon: 'none' }); return; }
           wx.showModal({ title: '没存上', content: e.message, showCancel: false });

@@ -74,3 +74,19 @@
   color: #b3423a;
   border: 2rpx solid #b3423a;
 }
+
+/* ★ 12-02：回首页 = 主按钮（跟保存同色同高，老人一眼看到）。
+   「返回上一页」降为次要：矮一点、灰一点，家人用。 */
+.btn.home {
+  background: var(--color-accent);
+  color: #fff;
+  font-weight: 600;
+  margin-top: 48rpx;
+}
+.btn.small {
+  height: 76rpx;
+  line-height: 76rpx;
+  font-size: var(--font-small, 26rpx);
+  border: none;
+  color: #9a8f83;
+}

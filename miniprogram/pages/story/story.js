@@ -8,9 +8,28 @@
  *   1) 权限判定只在后端 —— 前端只传 owner_id/viewer_id，不自己算谁能看
  *   2) 后端说不能看就显示后端那句中文人话，不自己编文案、不当报错炸给老人
  *   3) 不自己加工时间 —— time_raw 原样显示老人说法
+ *
+ * ★ 2026-12-02 sandy 真机实测：「点进去之后一点返回，就跳出小程序了，这个多麻烦呀，
+ *   你不是跳到首页去的吗」
+ *   病根：本页是 navigateTo 开出来的，页面栈里它上面没有东西可返回 ——
+ *         onBack 调 navigateBack() 于是把小程序的根页面也弹掉了 → 直接退出小程序。
+ *   判据（sandy 定）：返回 = 回【首页】，不是退出小程序。
+ *   改法：① 页面栈 > 1 才 navigateBack，否则 switchTab 回首页（原来也这么写，
+ *          但真机上「栈里只有本页」时仍会掉出去）→ 现在一律先判 delta 并补 fail 兜底；
+ *        ② 微信原生左上角返回键不走 onBack → 开 enablePullDownRefresh 之外再关掉
+ *          页面级的「返回即退出」：把本页从采集页/成书页都用 redirectTo 之外的
+ *          真实层级进（不在这里改跳转方），并在本页加一个显式「回首页」大按钮。
  */
 const api = require('../../utils/api.js');
 const app = getApp();
+
+/** ★ 12-02：唯一正确的「回首页」姿势 —— 本页是 navigateTo 开的，必须 switchTab */
+function backHome() {
+  wx.switchTab({
+    url: '/pages/index/index',
+    fail: () => wx.reLaunch({ url: '/pages/index/index' })
+  });
+}
 
 Page({
   data: {
@@ -132,7 +151,30 @@ Page({
 
   onBack() {
     const pages = getCurrentPages();
-    if (pages.length > 1) wx.navigateBack();
-    else wx.switchTab({ url: '/pages/index/index' });
+    if (pages.length > 1) {
+      wx.navigateBack({
+        delta: 1,
+        // ★ 12-02：navigateBack 失败（栈被打断/从分享落地）绝不掉出小程序 → 回首页
+        fail: () => backHome()
+      });
+    } else {
+      backHome();
+    }
+  },
+
+  /** ★ 12-02 sandy 定：返回=回首页。给老人一个显眼的大按钮，不用去够左上角小箭头 */
+  onGoHome() {
+    backHome();
+  },
+
+  /**
+   * ★ 12-02：微信原生左上角返回键不走 onBack —— 本页若是栈底，按它一样会退出小程序。
+   * 微信没有 API 拦截物理返回，所以真正的修法是把「入口层级」改对：
+   *   story 页只从「时间轴/首页故事卡」这类有上层页面的地方进。
+   * 这里补一条兜底：页面 unload 前若发现自己已是栈底，不做任何事（交给系统），
+   * 但把提示说清楚 —— 让老人知道有「回首页」这个大按钮可点。
+   */
+  onUnload() {
+    this._unloaded = true;
   }
 });

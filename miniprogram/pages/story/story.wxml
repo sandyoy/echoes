@@ -36,7 +36,12 @@
 
     <!-- 主人才能删（真正的权限判定在后端） -->
     <view wx:if="{{canEdit}}" class="btn danger" bindtap="onDelete">删掉这条故事</view>
-    <view class="btn ghost" bindtap="onBack">返回</view>
+
+    <!-- ★ 12-02 sandy 定：返回 = 回首页，不是退出小程序。
+         这里放一个显眼的大按钮，老人不用去够左上角的小箭头；
+         下面的「返回」保留给年轻家人（回上一页）。 -->
+    <view class="btn home" bindtap="onGoHome">回首页</view>
+    <view class="btn ghost small" bindtap="onBack">返回上一页</view>
   </block>
 
 </view>
