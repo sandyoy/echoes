@@ -17,6 +17,7 @@ tests = [
     "selftest_payment_api.py",
     "selftest_interview_recap.py",
     "selftest_book_view.py",
+    "selftest_transcribe_path.py",
     "selftest_storage_api.py",
     "selftest_tts_api.py",
     "selftest_join_api.py",

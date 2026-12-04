@@ -415,6 +415,47 @@ def validate_video(*, file_name: str = "", file_size: int = 0, mime: str = "",
 # 四、转写（原声落库之后的第二步；失败不阻断）
 # ============================================================
 
+def _local_path_from_media_url(media_url: str) -> str:
+    """
+    ★ 12-04：把 clip.media_url（/media/<key>）反解成磁盘绝对路径，供补转写用。
+
+    为什么：前端按约定不传 audio_path（本机路径不上行），后端必须自己从
+    media_url 找回文件，否则补转写在真机 100% 失败（报「原声文件不在本机」）。
+
+    安全：只接受 public_base 前缀，且结果必须落在 local_root 之内（防 ../ 逃逸）。
+    任何异常一律返回 ""（= try_transcribe 走「不在本机」，绝不抛）。
+    """
+    try:
+        s = (media_url or "").strip()
+        if not s:
+            return ""
+        # 绝对 URL（https://host/media/...）→ 取出 path 部分
+        if s.startswith("http://") or s.startswith("https://"):
+            from urllib.parse import urlparse
+            s = urlparse(s).path or ""
+        if not s:
+            return ""
+        try:
+            import storage_api as _st
+            cfg = _st.load_storage_config()
+            root = (cfg or {}).get("local_root") or os.path.expanduser("~/.echoes_media")
+            base = ((cfg or {}).get("public_base") or "/media").rstrip("/")
+        except Exception:
+            root, base = os.path.expanduser("~/.echoes_media"), "/media"
+        if not (s == base or s.startswith(base + "/")):
+            return ""
+        key = s[len(base):].lstrip("/")
+        if not key:
+            return ""
+        root_abs = os.path.abspath(os.path.expanduser(root))
+        p = os.path.abspath(os.path.join(root_abs, key))
+        if not (p == root_abs or p.startswith(root_abs + os.sep)):
+            return ""
+        return p if os.path.exists(p) else ""
+    except Exception:
+        return ""
+
+
 def try_transcribe(audio_path: str, *, enabled: bool = True) -> dict:
     """
     尝试把语音文件转成文字。**任何情况都不抛异常**。
@@ -731,6 +772,12 @@ def api_transcribe_clip(
     if (clip.transcript or "").strip():
         return ok({"clip_id": clip.id, "transcribed": True, "transcript": clip.transcript,
                    "transcript_source": "cached"}, message="已有文字")
+
+    # ★ 12-04 修：前端刻意不传 audio_path（utils/api.js 注释「本机路径→前端不许传」），
+    #   但这里原先只用入参 audio_path → 补转写在真机上永远走「原声文件不在本机」。
+    #   改为：没给路径就自己用 clip.media_url 反解本地盘（白名单，防 ../ 逃逸）。
+    if not audio_path:
+        audio_path = _local_path_from_media_url(clip.media_url)
 
     tr = try_transcribe(audio_path)
     if not tr["done"]:
