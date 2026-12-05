@@ -42,16 +42,30 @@
           <view class="audio-icon">{{item.playing ? '❚❚' : '▶'}}</view>
           <view class="audio-wave"></view>
           <view class="audio-label">{{item.playing ? '正在放，点一下停' : '点这里听一遍'}}</view>
+          <view wx:if="{{item.dur_label}}" class="audio-dur">{{item.dur_label}}</view>
         </view>
+        <view wx:if="{{!item.text}}" class="clip-note">这段只有原声，还没理成文字</view>
       </block>
 
-      <!-- ③ 文字：正文上屏 -->
+      <!-- ③ 视频：能放就内嵌播放器，放不了也给一句话（别让老人看到一张空白卡） -->
+      <block wx:elif="{{item.kind === 'video' && item.playable}}">
+        <video class="clip-video"
+               src="{{item.media_url}}"
+               data-url="{{item.media_url}}"
+               bindtap="onTapVideo"
+               show-center-play-btn
+               object-fit="contain"></video>
+        <view wx:if="{{item.text}}" class="clip-text">{{item.text}}</view>
+      </block>
+
+      <!-- ④ 文字：正文上屏；真没有字就明说，不印「素材」两个字糊弄 -->
       <block wx:else>
         <view class="clip-text">{{item.text || '这条还没成文字'}}</view>
+        <view wx:if="{{item.kind === 'photo' && !item.media_url}}" class="clip-note">这张照片暂时打不开，原图还留着</view>
       </block>
 
       <view class="clip-foot">
-        <view class="clip-state">{{item.visibility === 'public' ? '家里人能看' : '只自己看'}}</view>
+        <view class="clip-state">{{item.visibility === 'public' ? '家里人能看' : '只自己看'}}<text wx:if="{{item.time_short}}" class="clip-time"> · {{item.time_short}}</text></view>
         <view wx:if="{{canEdit}}"
               class="clip-btn"
               data-clip-id="{{item.clip_id}}"

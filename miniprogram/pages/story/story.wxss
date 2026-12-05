@@ -86,6 +86,27 @@
   background: linear-gradient(90deg, #f0b77e, var(--color-accent));
 }
 .audio-label { flex: none; font-size: var(--font-small, 26rpx); color: #a06a3a; }
+/* ★ 12-05：时长放条尾，老人先知道「有多长」再决定点不点 */
+.audio-dur {
+  flex: none;
+  margin-left: 14rpx;
+  font-size: 24rpx;
+  color: #b58a63;
+}
+/* ★ 12-05：视频素材内嵌播放（原来 kind=video 掉进「只有素材」的黑洞） */
+.clip-video {
+  width: 100%;
+  height: 420rpx;
+  border-radius: 16rpx;
+  background: #2f2a25;
+}
+/* ★ 12-05：没字/打不开时的一句实话，不印「素材」两个字糊弄 */
+.clip-note {
+  margin-top: 12rpx;
+  font-size: var(--font-small, 26rpx);
+  color: #9a8f83;
+}
+.clip-time { color: #b5a99a; }
 .clip-foot {
   display: flex;
   align-items: center;

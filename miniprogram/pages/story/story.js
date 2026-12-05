@@ -118,7 +118,25 @@ Page({
     // 录音/照片没字；文字素材取 text（clip/list 已把清洗后的正文放 text）
     one.text = one.text || one.transcript || '';
     one.playing = false;
+    // ★ 12-05 补：给老人一个「有多长」和「哪天录的」的抓手（后端 clip/list 已带这两个字段）
+    const dur = Number(one.media_duration || 0);
+    one.dur_label = dur >= 1 ? (dur >= 60
+      ? (Math.floor(dur / 60) + '分' + (Math.round(dur % 60) || '') + '秒')
+      : (Math.round(dur) + '秒')) : '';
+    const at = String(one.created_at || '');
+    one.time_short = at.length >= 16 ? (at.slice(5, 10).replace('-', '月') + '日') : '';
     return one;
+  },
+
+  /** 点视频 → 全屏播放（跟照片一样，老人不用在小方块里找按钮） */
+  onTapVideo(e) {
+    const url = (e && e.currentTarget && e.currentTarget.dataset.url) || '';
+    if (!url) return;
+    if (wx.previewMedia) {
+      wx.previewMedia({ sources: [{ url: url, type: 'video' }], fail: () => {} });
+      return;
+    }
+    wx.showToast({ title: '点播放键就能看', icon: 'none' });
   },
 
   /**
