@@ -21,17 +21,43 @@
     <view wx:else class="empty">这段还没成文字，只有录音/图片</view>
 
     <!-- 素材：谁能看由后端判，前端只给主人露开关 -->
-    <view wx:if="{{clips.length > 0}}" class="sec-title">这段里的素材</view>
+    <view wx:if="{{clips.length > 0}}" class="sec-title">这段里说的、拍的</view>
     <view wx:for="{{clips}}" wx:key="clip_id" class="clip">
-      <view class="clip-main">
-        <view class="clip-type">{{item.type || item.kind || '素材'}}</view>
+
+      <!-- ① 照片：直接显示，点开看大图 -->
+      <block wx:if="{{item.kind === 'photo' && item.media_url}}">
+        <image class="clip-photo"
+               src="{{item.media_url}}"
+               mode="widthFix"
+               data-url="{{item.media_url}}"
+               bindtap="onTapPhoto"></image>
+      </block>
+
+      <!-- ② 录音/原声：一句话 + 可点的音频条（点一下重听，再点停） -->
+      <block wx:elif="{{item.kind === 'audio' && item.playable}}">
+        <view wx:if="{{item.text}}" class="clip-text">{{item.text}}</view>
+        <view class="audio-bar {{item.playing ? 'playing' : ''}}"
+              data-clip-id="{{item.clip_id}}"
+              bindtap="onTapPlay">
+          <view class="audio-icon">{{item.playing ? '❚❚' : '▶'}}</view>
+          <view class="audio-wave"></view>
+          <view class="audio-label">{{item.playing ? '正在放，点一下停' : '点这里听一遍'}}</view>
+        </view>
+      </block>
+
+      <!-- ③ 文字：正文上屏 -->
+      <block wx:else>
+        <view class="clip-text">{{item.text || '这条还没成文字'}}</view>
+      </block>
+
+      <view class="clip-foot">
         <view class="clip-state">{{item.visibility === 'public' ? '家里人能看' : '只自己看'}}</view>
+        <view wx:if="{{canEdit}}"
+              class="clip-btn"
+              data-clip-id="{{item.clip_id}}"
+              data-visibility="{{item.visibility || 'private'}}"
+              bindtap="onToggleVisibility">{{item.visibility === 'public' ? '收回' : '给家里人看'}}</view>
       </view>
-      <view wx:if="{{canEdit}}"
-            class="clip-btn"
-            data-clip-id="{{item.clip_id}}"
-            data-visibility="{{item.visibility || 'private'}}"
-            bindtap="onToggleVisibility">{{item.visibility === 'public' ? '收回' : '给家里人看'}}</view>
     </view>
 
     <!-- 主人才能删（真正的权限判定在后端） -->

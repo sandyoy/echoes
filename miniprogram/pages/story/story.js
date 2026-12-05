@@ -83,7 +83,7 @@ Page({
         // 素材拉不到不算打开失败：正文照常给老人看，素材区留空不报错
         return api.clipList(this.data.storyId, viewerId, ownerId).then((cd) => {
           const list = (cd && (cd.clips || cd.list)) || [];
-          this.setData({ clips: list });
+          this.setData({ clips: list.map((c) => this._normClip(c)) });
         }).catch(() => { this.setData({ clips: [] }); });
       });
     }).catch((err) => {
@@ -92,6 +92,99 @@ Page({
         error: (err && err.message) || '这条故事一时打不开，稍后再试'
       });
     });
+  },
+
+  /**
+   * ★ 12-05：把一条素材归一成页面能直接渲染的形状。
+   *   病根（本轮查出的真断点）：本页原来只画一行「素材 / 只自己看」——
+   *   录音没有音频条、照片不显示、逐句文字不出现。等于《当前结论 v1 §二》
+   *   最小闭环最后一步「保存 → 能再次打开看到」在 story 页是断的：
+   *   老人从时间轴点进来，只能看见一堆「素材」两个字，听不到、看不到。
+   *   判据（v1 §二）：再次打开要能看到当时说的字、能点开重听原声。
+   *   做法：kind 出裸值（后端可能回 PHOTO/photo/photo_clip）→ 分三类渲染：
+   *     photo → 显示图；audio/original/voice → 音频条（可点重听）；
+   *     text → 显示正文。图片/录音地址过 absUrl（相对路径真机必 404）。
+   */
+  _normClip(c) {
+    const one = Object.assign({}, c || {});
+    const raw = String(one.kind || one.clip_type || '').toLowerCase();
+    let kind = 'text';
+    if (raw.indexOf('photo') >= 0 || raw.indexOf('image') >= 0) kind = 'photo';
+    else if (raw.indexOf('video') >= 0) kind = 'video';
+    else if (raw.indexOf('audio') >= 0 || raw.indexOf('original') >= 0 || raw.indexOf('voice') >= 0) kind = 'audio';
+    one.kind = kind;
+    one.media_url = api.absUrl(one.media_url || one.play_url || '');
+    one.playable = !!one.media_url && (kind === 'audio' || kind === 'video');
+    // 录音/照片没字；文字素材取 text（clip/list 已把清洗后的正文放 text）
+    one.text = one.text || one.transcript || '';
+    one.playing = false;
+    return one;
+  },
+
+  /**
+   * 点音频条 → 放 / 停（链②「可回放」）。
+   * InnerAudioContext 必须销毁重建，别让上一条抢下一条；一条一个 player。
+   */
+  onTapPlay(e) {
+    const id = (e && e.currentTarget && e.currentTarget.dataset.clipId) || '';
+    const c = (this.data.clips || []).find((x) => x.clip_id === id);
+    if (!id || !c || !c.media_url) return;
+    this._players = this._players || {};
+    let p = this._players[id];
+    if (c.playing) {
+      if (p) { try { p.stop(); } catch (err) {} }
+      this._setPlaying(id, false);
+      return;
+    }
+    // 停掉别的条，避免两条同时响
+    Object.keys(this._players).forEach((k) => {
+      if (k !== id) { try { this._players[k].stop(); } catch (err) {} }
+      this._setPlaying(k, false);
+    });
+    if (!p) {
+      if (!wx.createInnerAudioContext) {
+        this.setData({ error: '' });
+        wx.showToast({ title: '这台手机放不出声音', icon: 'none' });
+        return;
+      }
+      p = wx.createInnerAudioContext();
+      p.src = c.media_url;
+      p.onEnded(() => this._setPlaying(id, false));
+      p.onStop(() => this._setPlaying(id, false));
+      p.onError(() => {
+        this._setPlaying(id, false);
+        wx.showToast({ title: '这段声音暂时放不出来，原件已经留着了', icon: 'none' });
+      });
+      this._players[id] = p;
+    } else if (p.src !== c.media_url) {
+      p.src = c.media_url;
+    }
+    try { p.play(); this._setPlaying(id, true); } catch (err) {
+      wx.showToast({ title: '这段声音暂时放不出来', icon: 'none' });
+    }
+  },
+
+  _setPlaying(id, playing) {
+    const clips = (this.data.clips || []).map((c) => (
+      c.clip_id === id ? Object.assign({}, c, { playing: playing }) : c
+    ));
+    this.setData({ clips: clips });
+  },
+
+  /** 点照片 → 全屏看大图 */
+  onTapPhoto(e) {
+    const url = (e && e.currentTarget && e.currentTarget.dataset.url) || '';
+    if (!url) return;
+    wx.previewImage({ urls: [url], current: url, fail: () => {} });
+  },
+
+  /** 页面卸载时把还在响的 player 停掉/销毁，别串到别的页面 */
+  _destroyPlayers() {
+    const ps = this._players || {};
+    Object.keys(ps).forEach((k) => {
+      try { ps[k].stop(); ps[k].destroy(); } catch (err) {}
+    });
+    this._players = {};
   },
 
   /** 正文：优先显示采访理顺后的成品，没有再显示原始内容 */
@@ -176,5 +269,6 @@ Page({
    */
   onUnload() {
     this._unloaded = true;
+    this._destroyPlayers();
   }
 });
